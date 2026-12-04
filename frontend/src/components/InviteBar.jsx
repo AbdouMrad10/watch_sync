@@ -13,9 +13,9 @@ export default function InviteBar({ code }) {
     }
   };
   return (
-    <div className="invite">
-      <span className="code-pill">Code : <strong>{code}</strong></span>
-      <button type="button" className="btn" onClick={copy}>{copied ? 'Lien copié' : 'Copier le lien'}</button>
+    <div className="flex items-center gap-2.5">
+      <span className="rounded-full border border-[var(--border)] bg-[var(--field)] px-3 py-1 text-[.85rem] text-[var(--accent-2)]">Code : <strong>{code}</strong></span>
+      <button type="button" className="rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-4 py-2.5 font-semibold hover:border-[var(--accent-2)]" onClick={copy}>{copied ? 'Lien copié' : 'Copier le lien'}</button>
     </div>
   );
 }

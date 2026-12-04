@@ -16,24 +16,24 @@ export default function ChatPanel({ messages, mePseudo, onSend }) {
   };
 
   return (
-    <section className="panel chat" aria-labelledby="chat-title">
-      <h2 id="chat-title">Chat</h2>
-      <ul className="messages" aria-live="polite">
+    <section className="flex h-[420px] flex-col rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 max-[900px]:h-[340px]" aria-labelledby="chat-title">
+      <h2 className="mb-2.5" id="chat-title">Chat</h2>
+      <ul className="mb-2.5 flex flex-1 flex-col gap-2 overflow-y-auto" aria-live="polite">
         {messages.map((m) => m.system ? (
           // Le texte est toujours affiché comme texte (jamais en HTML) : protection XSS, NF06.
-          <li key={m.id} className="sys">{m.text}</li>
+          <li key={m.id} className="text-center text-[.8rem] text-[#777]">{m.text}</li>
         ) : (
-          <li key={m.id} className={m.pseudo === mePseudo ? 'bubble mine' : 'bubble'}>
-            <span className="meta">{m.pseudo} · {fmtTime(m.time)}</span>
+          <li key={m.id} className={`flex max-w-[85%] flex-col self-start overflow-hidden break-words rounded-[10px] px-2.5 py-1.5 ${m.pseudo === mePseudo ? 'self-end bg-[var(--accent)]' : 'bg-[var(--panel-2)]'}`}>
+            <span className={`text-[.72rem] font-bold ${m.pseudo === mePseudo ? 'text-[#ffd6d8]' : 'text-[var(--muted)]'}`}>{m.pseudo} · {fmtTime(m.time)}</span>
             <span>{m.text}</span>
           </li>
         ))}
         <li ref={endRef} aria-hidden="true" />
       </ul>
-      <form className="chat-form" onSubmit={submit}>
+      <form className="flex gap-2" onSubmit={submit}>
         <label className="sr-only" htmlFor="chat-input">Message</label>
-        <input id="chat-input" type="text" maxLength={500} autoComplete="off" placeholder="Écrire un message" value={text} onChange={(e) => setText(e.target.value)} />
-        <button type="submit" className="btn primary" disabled={!!validateMessage(text)}>Envoyer</button>
+        <input className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 py-2.5 text-[var(--text)]" id="chat-input" type="text" maxLength={500} autoComplete="off" placeholder="Écrire un message" value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="rounded-lg border border-[var(--accent)] bg-[var(--accent)] px-4 py-2.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" disabled={!!validateMessage(text)}>Envoyer</button>
       </form>
     </section>
   );
