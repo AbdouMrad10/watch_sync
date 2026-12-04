@@ -17,6 +17,8 @@ module.exports = function registerSocketHandlers(io, socket) {
     socket.data.roomId = roomId;
     roomManager.addParticipant(roomId, { idSocket: socket.id, pseudo: username });
 
+    socket.emit('chat-history', room.chatHistory);
+
     io.to(roomId).emit('participants-update', room.participants);
     callback?.({ ok: true });
   });
