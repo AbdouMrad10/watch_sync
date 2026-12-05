@@ -82,6 +82,25 @@ class RoomManager {
 
     return room;
   }
+  // Calculer l'état vidéo exact à l'instant T (pour F7 et la resynchronisation)
+  getComputedVideoState(roomId) {
+    const room = this.getRoomById(roomId);
+    if (!room) return null;
+
+    let computedTime = room.currentTime || 0;
+
+    // On ajoute le temps écoulé uniquement si la vidéo tourne
+    if (room.isPlaying && room.lastUpdate) {
+      const elapsedSeconds = (Date.now() - room.lastUpdate) / 1000;
+      computedTime += elapsedSeconds;
+    }
+
+    return {
+      videoId: room.currentVideoId,
+      currentTime: Number(computedTime.toFixed(2)),
+      isPlaying: room.isPlaying,
+    };
+  }
 }
 
 module.exports = new RoomManager();
