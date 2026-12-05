@@ -1,11 +1,14 @@
 const roomManager = require('../rooms/RoomManager');
 const { registerChatHandlers } = require('./chatHandlers');
+const { extractYouTubeId } = require('../utils/youtube');
+
+const MAX_DRIFT_SECONDS = 2.0;
 
 module.exports = function registerSocketHandlers(io, socket) {
   // Quelqu'un clique sur "Créer un salon"
   socket.on('create-room', ({ username }, callback) => {
     const room = roomManager.createRoom(username);
-    callback?.({ roomId: room.id });
+    callback?.({ roomId: room.id, code: room.code });
   });
 
   // Quelqu'un rejoint un salon
@@ -17,68 +20,98 @@ module.exports = function registerSocketHandlers(io, socket) {
     socket.data.roomId = roomId;
     roomManager.addParticipant(roomId, { idSocket: socket.id, pseudo: username });
 
-        io.to(roomId).emit('participants-update', room.participants);
+    io.to(roomId).emit('participants-update', room.participants);
 
-    // On calcule la position actuelle si la vidéo est en lecture,
-    // pour que le nouvel arrivant se resynchronise correctement (F7)
-    const elapsedSeconds = room.isPlaying
-      ? (Date.now() - room.lastUpdate) / 1000
-      : 0;
+    // Resynchronisation à l'arrivée (F7)
+    const videoState = roomManager.getComputedVideoState(roomId);
 
     callback?.({
       ok: true,
-      videoState: {
-        videoId: room.currentVideoId,
-        currentTime: room.currentTime + elapsedSeconds,
-        isPlaying: room.isPlaying,
-      },
+      videoState,
     });
   });
-    // --- Événements vidéo (module synchronisation) ---
 
-  socket.on('video-load', ({ roomId, videoId }) => {
+  // --- Événements vidéo (module synchronisation) ---
+
+  // Chargement d'une vidéo (F4) : accepte { url } ou { videoId }
+  socket.on('video-load', ({ roomId, url, videoId }, callback) => {
+    if (socket.data.roomId !== roomId) return;
+
+    const extractedId = extractYouTubeId(url || videoId);
+    if (!extractedId) {
+      return callback?.({ ok: false, error: 'Lien ou identifiant YouTube invalide' });
+    }
+
     const room = roomManager.updateVideoState(roomId, {
-      videoId,
+      videoId: extractedId,
       currentTime: 0,
       isPlaying: false,
     });
     if (!room) return;
-    io.to(roomId).emit('video-state-update', {
-      videoId: room.currentVideoId,
-      currentTime: room.currentTime,
-      isPlaying: room.isPlaying,
-    });
+
+    const state = roomManager.getComputedVideoState(roomId);
+    // io.to car tout le monde (y compris l'émetteur) doit charger la nouvelle vidéo
+    io.to(roomId).emit('video-state-update', { ...state, action: 'load' });
+    callback?.({ ok: true, videoState: state });
   });
 
+  // Lecture (F3)
   socket.on('video-play', ({ roomId, currentTime }) => {
+    if (socket.data.roomId !== roomId) return;
+    if (typeof currentTime !== 'number' || currentTime < 0) return;
+
     const room = roomManager.updateVideoState(roomId, { currentTime, isPlaying: true });
     if (!room) return;
-    io.to(roomId).emit('video-state-update', {
-      videoId: room.currentVideoId,
-      currentTime: room.currentTime,
-      isPlaying: true,
-    });
+
+    const state = roomManager.getComputedVideoState(roomId);
+    // socket.to : diffuse aux autres participants uniquement
+    socket.to(roomId).emit('video-state-update', { ...state, action: 'play' });
   });
 
+  // Pause (F3)
   socket.on('video-pause', ({ roomId, currentTime }) => {
+    if (socket.data.roomId !== roomId) return;
+    if (typeof currentTime !== 'number' || currentTime < 0) return;
+
     const room = roomManager.updateVideoState(roomId, { currentTime, isPlaying: false });
     if (!room) return;
-    io.to(roomId).emit('video-state-update', {
-      videoId: room.currentVideoId,
-      currentTime: room.currentTime,
-      isPlaying: false,
-    });
+
+    const state = roomManager.getComputedVideoState(roomId);
+    socket.to(roomId).emit('video-state-update', { ...state, action: 'pause' });
   });
 
+  // Déplacement dans la barre de temps (F3)
   socket.on('video-seek', ({ roomId, currentTime }) => {
+    if (socket.data.roomId !== roomId) return;
+    if (typeof currentTime !== 'number' || currentTime < 0) return;
+
     const room = roomManager.updateVideoState(roomId, { currentTime });
     if (!room) return;
-    io.to(roomId).emit('video-state-update', {
-      videoId: room.currentVideoId,
-      currentTime: room.currentTime,
-      isPlaying: room.isPlaying,
-    });
+
+    const state = roomManager.getComputedVideoState(roomId);
+    socket.to(roomId).emit('video-state-update', { ...state, action: 'seek' });
   });
+
+  // Vérification périodique de la dérive (< 2 secondes)
+  socket.on('video-sync-check', ({ roomId, clientTime, clientIsPlaying }) => {
+    if (socket.data.roomId !== roomId) return;
+    if (typeof clientTime !== 'number') return;
+
+    const serverState = roomManager.getComputedVideoState(roomId);
+    if (!serverState || !serverState.videoId) return;
+
+    const drift = Math.abs(serverState.currentTime - clientTime);
+    const stateMismatch = Boolean(clientIsPlaying) !== serverState.isPlaying;
+
+    // On corrige uniquement le client en décalage
+    if (drift > MAX_DRIFT_SECONDS || stateMismatch) {
+      socket.emit('video-force-sync', {
+        ...serverState,
+        drift: Number(drift.toFixed(2)),
+      });
+    }
+  });
+
   // Quelqu'un quitte
   socket.on('disconnect', () => {
     const roomId = socket.data.roomId;
