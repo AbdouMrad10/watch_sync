@@ -9,7 +9,7 @@ module.exports = function registerSocketHandlers(io, socket) {
     callback?.({ roomId: room.id, code: room.code });
   });
 
-  // Rejoindre un salon (F2) : par code, avec contrôle du pseudo  <-- MODIFIÉ
+  // Rejoindre un salon (F2) : par code, avec contrôle du pseudo  
   socket.on('join-room', ({ code, username }, callback) => {
     if (typeof username !== 'string' || !username.trim()) {
       return callback?.({ ok: false, error: 'Pseudo invalide' });
@@ -92,7 +92,7 @@ module.exports = function registerSocketHandlers(io, socket) {
       isPlaying: room.isPlaying,
     });
   });
-  
+
   socket.on('leave-room', () => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
