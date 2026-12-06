@@ -9,8 +9,11 @@ module.exports = function registerSocketHandlers(io, socket) {
     callback?.({ roomId: room.id, code: room.code });
   });
 
-   // Rejoindre un salon (F2) : par code, avec contrôle du pseudo  <-- MODIFIÉ
+  // Rejoindre un salon (F2) : par code, avec contrôle du pseudo  <-- MODIFIÉ
   socket.on('join-room', ({ code, username }, callback) => {
+    if (typeof username !== 'string' || !username.trim()) {
+      return callback?.({ ok: false, error: 'Pseudo invalide' });
+    }
     const room = roomManager.getRoomByCode(code);
     if (!room) return callback?.({ ok: false, error: 'Code invalide' });
 
@@ -26,7 +29,7 @@ module.exports = function registerSocketHandlers(io, socket) {
       pseudo: username,
     });
 
-        io.to(roomId).emit('participants-update', room.participants);
+    io.to(roomId).emit('participants-update', room.participants);
 
     // On calcule la position actuelle si la vidéo est en lecture,
     // pour que le nouvel arrivant se resynchronise correctement (F7)
@@ -35,16 +38,16 @@ module.exports = function registerSocketHandlers(io, socket) {
       : 0;
 
     callback?.({
-        ok: true,
-        roomId,
-        videoState: {
+      ok: true,
+      roomId,
+      videoState: {
         videoId: room.currentVideoId,
         currentTime: room.currentTime + elapsedSeconds,
         isPlaying: room.isPlaying,
       },
     });
   });
-    // --- Événements vidéo (module synchronisation) ---
+  // --- Événements vidéo (module synchronisation) ---
 
   socket.on('video-load', ({ roomId, videoId }) => {
     const room = roomManager.updateVideoState(roomId, {
@@ -88,6 +91,15 @@ module.exports = function registerSocketHandlers(io, socket) {
       currentTime: room.currentTime,
       isPlaying: room.isPlaying,
     });
+  });
+  
+  socket.on('leave-room', () => {
+    const roomId = socket.data.roomId;
+    if (!roomId) return;
+    socket.leave(roomId);
+    socket.data.roomId = null;
+    const room = roomManager.removeParticipant(roomId, socket.id);
+    if (room) io.to(roomId).emit('participants-update', room.participants);
   });
   // Quelqu'un quitte
   socket.on('disconnect', () => {
