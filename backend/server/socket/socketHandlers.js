@@ -5,35 +5,47 @@ const { extractYouTubeId } = require('../utils/youtube');
 const MAX_DRIFT_SECONDS = 2.0;
 
 module.exports = function registerSocketHandlers(io, socket) {
-  // Quelqu'un clique sur "Créer un salon"
+  // Création d'un salon (F1)
   socket.on('create-room', ({ username }, callback) => {
     const room = roomManager.createRoom(username);
     callback?.({ roomId: room.id, code: room.code });
   });
 
-  // Quelqu'un rejoint un salon
-  socket.on('join-room', ({ roomId, username }, callback) => {
-    const room = roomManager.getRoomById(roomId);
-    if (!room) return callback?.({ ok: false, error: 'Salon introuvable' });
+  // Rejoindre un salon (F2) : par code, avec contrôle du pseudo
+  socket.on('join-room', ({ code, username }, callback) => {
+    if (typeof username !== 'string' || !username.trim()) {
+      return callback?.({ ok: false, error: 'Pseudo invalide' });
+    }
+    const room = roomManager.getRoomByCode(code);
+    if (!room) return callback?.({ ok: false, error: 'Code invalide' });
 
+    if (roomManager.isPseudoTaken(room.id, username, socket.id)) {
+      return callback?.({ ok: false, error: 'Pseudo déjà pris' });
+    }
+
+    const roomId = room.id;
     socket.join(roomId);
     socket.data.roomId = roomId;
-    roomManager.addParticipant(roomId, { idSocket: socket.id, pseudo: username });
+    roomManager.addParticipant(roomId, {
+      idSocket: socket.id,
+      pseudo: username,
+    });
 
+    // Historique du chat (Abdou) + liste des participants (Yahia)
     socket.emit('chat-history', room.chatHistory);
-
     io.to(roomId).emit('participants-update', room.participants);
 
-    // Resynchronisation à l'arrivée (F7)
+    // Resynchronisation vidéo à l'arrivée (F7 - Badr)
     const videoState = roomManager.getComputedVideoState(roomId);
 
     callback?.({
       ok: true,
+      roomId,
       videoState,
     });
   });
 
-  // --- Événements vidéo (module synchronisation) ---
+  // --- Événements vidéo (module synchronisation - Badr) ---
 
   // Chargement d'une vidéo (F4) : accepte { url } ou { videoId }
   socket.on('video-load', ({ roomId, url, videoId }, callback) => {
@@ -52,7 +64,6 @@ module.exports = function registerSocketHandlers(io, socket) {
     if (!room) return;
 
     const state = roomManager.getComputedVideoState(roomId);
-    // io.to car tout le monde (y compris l'émetteur) doit charger la nouvelle vidéo
     io.to(roomId).emit('video-state-update', { ...state, action: 'load' });
     callback?.({ ok: true, videoState: state });
   });
@@ -66,7 +77,6 @@ module.exports = function registerSocketHandlers(io, socket) {
     if (!room) return;
 
     const state = roomManager.getComputedVideoState(roomId);
-    // socket.to : diffuse aux autres participants uniquement
     socket.to(roomId).emit('video-state-update', { ...state, action: 'play' });
   });
 
@@ -105,7 +115,6 @@ module.exports = function registerSocketHandlers(io, socket) {
     const drift = Math.abs(serverState.currentTime - clientTime);
     const stateMismatch = Boolean(clientIsPlaying) !== serverState.isPlaying;
 
-    // On corrige uniquement le client en décalage
     if (drift > MAX_DRIFT_SECONDS || stateMismatch) {
       socket.emit('video-force-sync', {
         ...serverState,
@@ -114,10 +123,22 @@ module.exports = function registerSocketHandlers(io, socket) {
     }
   });
 
-  // Quelqu'un quitte
+  // Quitter volontairement le salon
+  socket.on('leave-room', () => {
+    const roomId = socket.data.roomId;
+    if (!roomId) return;
+    socket.leave(roomId);
+    socket.data.roomId = null;
+    const room = roomManager.removeParticipant(roomId, socket.id);
+    if (room) io.to(roomId).emit('participants-update', room.participants);
+  });
+
+  // Déconnexion (fermeture onglet / perte réseau)
   socket.on('disconnect', () => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
+    socket.leave(roomId);
+    socket.data.roomId = null;
     const room = roomManager.removeParticipant(roomId, socket.id);
     if (room) io.to(roomId).emit('participants-update', room.participants);
   });

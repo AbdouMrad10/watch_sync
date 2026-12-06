@@ -10,14 +10,12 @@ function App() {
 
   return (
     <>
-      <h1>TEST FRONTEND</h1>
+  
       <div>
       <h1>Watch Sync</h1>
       <YouTubePlayer />
     </div>
     </>
-
-    
   )
 }
 
