@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { validateCode, validatePseudo, validateRoomName } from '../utils/validators.js';
+import { validateCode, validatePseudo } from '../utils/validators.js';
 
 // Un lien /salon/AB23CD pré-remplit le code du salon.
 const codeFromUrl = () => (window.location.pathname.match(/^\/salon\/([A-Za-z0-9]{6})$/)?.[1] ?? '').toUpperCase();
 
 export default function HomePage({ rm, connected }) {
   const [pseudo, setPseudo] = useState('');
-  const [roomName, setRoomName] = useState('');
   const [code, setCode] = useState(codeFromUrl());
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -21,14 +20,14 @@ export default function HomePage({ rm, connected }) {
       await action();
     } catch (err) {
       // Les erreurs du serveur s'affichent près du champ concerné (§6.3).
-      const field = { PSEUDO_TAKEN: 'pseudo', PSEUDO_INVALID: 'pseudo', ROOM_NAME_INVALID: 'roomName', ROOM_NOT_FOUND: 'code' }[err.code] ?? 'form';
+      const field = { PSEUDO_TAKEN: 'pseudo', PSEUDO_INVALID: 'pseudo', ROOM_NOT_FOUND: 'code' }[err.code] ?? 'form';
       setErrors({ [field]: err.message });
     } finally {
       setBusy(false);
     }
   };
 
-  const create = (e) => { e.preventDefault(); run({ pseudo: validatePseudo(pseudo), roomName: validateRoomName(roomName) }, () => rm.createRoom(pseudo, roomName)); };
+  const create = (e) => { e.preventDefault(); run({ pseudo: validatePseudo(pseudo) }, () => rm.createRoom(pseudo)); };
   const join = (e) => { e.preventDefault(); run({ pseudo: validatePseudo(pseudo), code: validateCode(code) }, () => rm.joinRoom(code, pseudo)); };
 
   return (
@@ -45,9 +44,6 @@ export default function HomePage({ rm, connected }) {
         {errors.pseudo ? <p className="mt-1.5 text-[.85rem] text-[#ff8a8f]" role="alert">{errors.pseudo}</p> : <p className="mt-1.5 text-[.8rem] text-[#777]">2 à 20 caractères</p>}
 
         <form onSubmit={create}>
-          <label className="mb-1.5 mt-3.5 block text-xs font-bold text-[var(--muted)]" htmlFor="roomName">Nom du salon</label>
-          <input className="w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 py-2.5 text-[var(--text)]" id="roomName" value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="Soirée ciné" maxLength={40} aria-invalid={!!errors.roomName} />
-          {errors.roomName && <p className="mt-1.5 text-[.85rem] text-[#ff8a8f]" role="alert">{errors.roomName}</p>}
           <button type="submit" className="mt-3.5 w-full rounded-lg border border-[var(--accent)] bg-[var(--accent)] p-3 font-semibold text-white hover:bg-[var(--accent-2)] disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || !connected}>Créer un salon</button>
         </form>
 

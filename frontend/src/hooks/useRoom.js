@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emitAck, socket } from '../services/socketClient.js';
+import { emitAck, normalizeVideoState, socket } from '../services/socketClient.js';
 import { useSocketEvent } from './useSocket.js';
-
-// Forme de `room` (réponse des ack room:create / room:join) PROPOSÉE ici, à valider avec A et B :
-// { code, name, controlMode, hostId, you: { id, pseudo },
-//   video: { videoId, status, position, referenceTime, serverTime, version },
-//   participants: [{ id, pseudo, isHost }], playlist: { items, currentIndex },
-//   messages: [{ id, pseudo, text, time }] }
-
-let sysCounter = 0;
-const sys = (text) => ({ id: `sys-${Date.now()}-${sysCounter++}`, system: true, text, time: Date.now() });
 
 export function useRoom() {
   const [room, setRoom] = useState(null);
@@ -17,6 +8,8 @@ export function useRoom() {
   const [rejoinCount, setRejoinCount] = useState(0);
   const session = useRef(null); // { code, pseudo } pour se reconnecter automatiquement
   const wasConnected = useRef(false);
+  const participantsCache = useRef([]);
+  const messagesCache = useRef([]);
 
   const pushToast = useCallback((message, kind = 'error') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -27,24 +20,35 @@ export function useRoom() {
   const reportError = useCallback((err) => pushToast(err?.message ?? 'Une erreur est survenue.'), [pushToast]);
 
   const enter = useCallback((state, pseudo) => {
-    session.current = { code: state.code, pseudo };
-    setRoom(state);
+    session.current = { code: state.code, pseudo, name: state.name, isHost: state.isHost };
+    const nextState = {
+      ...state,
+      participants: participantsCache.current.length ? participantsCache.current : state.participants,
+      messages: messagesCache.current.length ? messagesCache.current : state.messages,
+    };
+    participantsCache.current = nextState.participants;
+    messagesCache.current = nextState.messages;
+    setRoom(nextState);
     window.history.replaceState(null, '', `/salon/${state.code}`);
   }, []);
 
   // ---- actions (chacune renvoie une promesse ; l'appelant affiche l'erreur près du champ) ----
-  const createRoom = useCallback(async (pseudo, roomName) => {
-    const res = await emitAck('room:create', { pseudo: pseudo.trim(), roomName: roomName.trim() });
+  const createRoom = useCallback(async (pseudo) => {
+    participantsCache.current = [];
+    messagesCache.current = [];
+    const res = await emitAck('room:create', { pseudo: pseudo.trim() });
     enter(res.state, pseudo.trim());
   }, [enter]);
 
   const joinRoom = useCallback(async (code, pseudo) => {
+    participantsCache.current = [];
+    messagesCache.current = [];
     const res = await emitAck('room:join', { code: code.trim().toUpperCase(), pseudo: pseudo.trim() });
     enter(res.state, pseudo.trim());
   }, [enter]);
 
   const leaveRoom = useCallback(() => {
-    socket.emit('room:leave', {}, () => {});
+    emitAck('room:leave').catch(() => {});
     session.current = null;
     setRoom(null);
     window.history.replaceState(null, '', '/');
@@ -53,28 +57,40 @@ export function useRoom() {
   const act = useCallback((event, payload) => emitAck(event, payload).catch(reportError), [reportError]);
   const sendChat = useCallback((text) => act('chat:send', { text }), [act]);
   const loadVideo = useCallback((url) => act('video:load', { url }), [act]);
-  const addToPlaylist = useCallback((url) => act('playlist:add', { url }), [act]);
-  const removeFromPlaylist = useCallback((itemId) => act('playlist:remove', { itemId }), [act]);
-  const reorderPlaylist = useCallback((itemId, newIndex) => act('playlist:reorder', { itemId, newIndex }), [act]);
-  const playNext = useCallback(() => act('playlist:next', {}), [act]);
-  const setControlMode = useCallback((mode) => act('host:setControlMode', { mode }), [act]);
-  const kick = useCallback((participantId) => act('host:kick', { participantId }), [act]);
 
   // ---- événements diffusés par le serveur (§6.2) ----
-  useSocketEvent('participant:joined', ({ id, pseudo }) =>
-    setRoom((r) => r && (r.participants.some((p) => p.id === id) ? r : { ...r, participants: [...r.participants, { id, pseudo, isHost: false }], messages: [...r.messages, sys(`${pseudo} a rejoint le salon`)] })));
-  useSocketEvent('participant:left', ({ id, pseudo }) =>
-    setRoom((r) => r && { ...r, participants: r.participants.filter((p) => p.id !== id), messages: [...r.messages, sys(`${pseudo} a quitté le salon`)] }));
-  useSocketEvent('host:changed', ({ pseudo }) =>
-    setRoom((r) => {
-      if (!r) return r;
-      const participants = r.participants.map((p) => ({ ...p, isHost: p.pseudo === pseudo }));
-      return { ...r, participants, hostId: participants.find((p) => p.isHost)?.id ?? r.hostId };
+  useSocketEvent('participants-update', (list) => {
+    participantsCache.current = (list ?? []).map((p) => ({ id: p.idSocket, pseudo: p.pseudo }));
+    setRoom((r) => r ? { ...r, participants: participantsCache.current } : r);
+  });
+  useSocketEvent('chat-history', (list) => {
+    messagesCache.current = (list ?? []).map((m) => ({
+      id: m.id,
+      pseudo: m.pseudo,
+      text: m.content ?? m.text ?? m.message ?? m.msg ?? '',
+      time: new Date(m.timestamp ?? m.time ?? Date.now()).getTime(),
     }));
-  useSocketEvent('chat:message', (m) => setRoom((r) => r && { ...r, messages: [...r.messages.slice(-199), m] }));
-  useSocketEvent('playlist:updated', (playlist) => setRoom((r) => r && { ...r, playlist }));
-  useSocketEvent('room:modeChanged', ({ mode }) => setRoom((r) => r && { ...r, controlMode: mode }));
-  useSocketEvent('video:state', (video) => setRoom((r) => r && { ...r, video }));
+    setRoom((r) => r ? { ...r, messages: messagesCache.current } : r);
+  });
+  useSocketEvent('chat-message', (message) => {
+    const mapped = {
+      id: message.id,
+      pseudo: message.pseudo,
+      text: message.content ?? message.text ?? message.message ?? message.msg ?? '',
+      time: new Date(message.timestamp ?? message.time ?? Date.now()).getTime(),
+    };
+    messagesCache.current = [...messagesCache.current.slice(-199), mapped];
+    setRoom((r) => r && { ...r, messages: messagesCache.current });
+  });
+  useSocketEvent('video-state-update', (video) => {
+    const mapped = normalizeVideoState(video);
+    setRoom((r) => r && { ...r, video: mapped });
+  });
+  useSocketEvent('video-force-sync', (video) => {
+    const mapped = normalizeVideoState(video);
+    setRoom((r) => r && { ...r, video: mapped });
+  });
+  useSocketEvent('chat-error', ({ message }) => reportError({ message }));
   useSocketEvent('room:error', reportError);
   useSocketEvent('room:kicked', () => {
     session.current = null;
@@ -89,7 +105,7 @@ export function useRoom() {
       if (wasConnected.current && session.current) {
         try {
           const res = await emitAck('room:join', session.current);
-          setRoom(res.state);
+          enter(res.state, session.current.pseudo);
           setRejoinCount((n) => n + 1);
         } catch (err) {
           session.current = null;
@@ -101,12 +117,10 @@ export function useRoom() {
     };
     socket.on('connect', onConnect);
     return () => socket.off('connect', onConnect);
-  }, [reportError]);
+  }, [enter, reportError]);
 
-  const me = room?.participants.find((p) => p.id === room.you.id);
   return {
-    room, isHost: !!me?.isHost, rejoinCount, toasts, dismissToast, reportError,
-    createRoom, joinRoom, leaveRoom, sendChat, loadVideo, addToPlaylist, removeFromPlaylist,
-    reorderPlaylist, playNext, setControlMode, kick,
+    room, isHost: !!room?.isHost, rejoinCount, toasts, dismissToast, reportError,
+    createRoom, joinRoom, leaveRoom, sendChat, loadVideo,
   };
 }

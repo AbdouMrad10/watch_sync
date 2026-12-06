@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emitAck, socket } from '../services/socketClient.js';
+import { emitAck, normalizeVideoState, socket } from '../services/socketClient.js';
 import { useSocketEvent } from './useSocket.js';
 import { YT_STATE } from './useYouTubePlayer.js';
 
@@ -8,7 +8,7 @@ const SEEK_THRESHOLD = 2;        // s : écart au-delà duquel on recale le lect
 const LOCAL_SEEK_THRESHOLD = 1.5; // s : écart au-delà duquel on considère un seek de l'utilisateur (§7.5)
 const POLL_MS = 500;              // période de détection des seeks (§7.5)
 const GUARD_MS = 1000;            // durée d'ignorance des événements du lecteur après application d'un état (§7.4)
-const PING_MS = 30000;            // période d'estimation de la latence (§7.3)
+const PING_MS = 5000;             // heartbeat de resynchronisation du backend
 
 export function useVideoSync({ player, initialVideo, isHost, onError, resyncSignal }) {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -78,8 +78,8 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
   }, [player.ready, applyState]);
 
   // Événements du serveur.
-  useSocketEvent('video:state', (state) => applyState(state));
-  useSocketEvent('sync:tick', (state) => applyState(state));
+  useSocketEvent('video-state-update', (state) => applyState(normalizeVideoState(state)));
+  useSocketEvent('video-force-sync', (state) => applyState(normalizeVideoState(state)));
 
   // Événements du lecteur (clic de l'utilisateur sur les contrôles YouTube).
   useEffect(() => {
@@ -126,14 +126,10 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
 
   // Estimation de la latence : moitié du plus petit aller-retour parmi les 5 derniers (§7.3).
   useEffect(() => {
-    const ping = () => {
-      const t = Date.now();
-      emitAck('sync:ping', { clientTime: t }).then(() => {
-        const st = s.current;
-        st.rtts = [...st.rtts.slice(-4), Date.now() - t];
-        st.latency = Math.min(...st.rtts) / 2;
-      }).catch(() => {});
-    };
+    const ping = () => emitAck('sync:ping', {
+      clientTime: playerRef.current.getCurrentTime(),
+      clientIsPlaying: playerRef.current.getState() === YT_STATE.PLAYING,
+    }).catch(() => {});
     if (socket.connected) ping();
     const id = setInterval(ping, PING_MS);
     return () => clearInterval(id);
