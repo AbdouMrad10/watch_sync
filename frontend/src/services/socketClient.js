@@ -65,8 +65,8 @@ function makeRoomState({ code, roomId, pseudo, name, videoState, isHost = false,
   };
 }
 
-async function enterRoom(code, pseudo, name, isHost = false) {
-  const response = await backendAck('join-room', { code, username: pseudo });
+async function enterRoom(code, pseudo, name, isHost = false, resumeToken) {
+  const response = await backendAck('join-room', { code, username: pseudo, resumeToken });
   roomContext = { roomId: response.roomId, code, pseudo, name };
   const state = makeRoomState({
     code,
@@ -76,7 +76,7 @@ async function enterRoom(code, pseudo, name, isHost = false) {
     videoState: response.videoState,
     isHost,
   });
-  return { ok: true, state };
+  return { ok: true, state, resumeToken: response.resumeToken };
 }
 
 // Adaptateur entre les noms d'événements historiques du backend et les appels du frontend.
@@ -90,7 +90,7 @@ export async function emitAck(event, payload = {}) {
   if (event === 'room:join') {
     const code = String(payload.code ?? '').trim().toUpperCase();
     const pseudo = String(payload.pseudo ?? '').trim();
-    return enterRoom(code, pseudo, payload.name || `Salon ${code}`, Boolean(payload.isHost));
+    return enterRoom(code, pseudo, payload.name || `Salon ${code}`, Boolean(payload.isHost), payload.resumeToken);
   }
 
   if (event === 'room:leave') {

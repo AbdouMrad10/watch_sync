@@ -1,4 +1,5 @@
 const { randomUUID } = require('crypto');
+const EMPTY_ROOM_GRACE_MS = 60_000;
 
 class RoomManager {
   constructor() {
@@ -60,19 +61,27 @@ class RoomManager {
     if (!room) return null;
     if (room.participants.some(p => p.idSocket === participant.idSocket)) return room;
 
+    clearTimeout(room.emptyTimeout);
     room.participants.push(participant);
     return room;
   }
 
   // Retirer un participant
-  removeParticipant(roomId, socketId) {
+  removeParticipant(roomId, socketId, allowReconnect = false) {
     const room = this.getRoomById(roomId);
     if (!room) return null;
 
     room.participants = room.participants.filter(p => p.idSocket !== socketId);
 
-    // Si le salon est vide → on le supprime
     if (room.participants.length === 0) {
+      clearTimeout(room.emptyTimeout);
+      if (allowReconnect) {
+        room.emptyTimeout = setTimeout(() => {
+          if (this.rooms.get(roomId) === room) this.rooms.delete(roomId);
+        }, EMPTY_ROOM_GRACE_MS);
+        room.emptyTimeout.unref();
+        return room;
+      }
       this.rooms.delete(roomId);
       return null;
     }

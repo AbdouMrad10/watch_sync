@@ -42,6 +42,7 @@ export function useYouTubePlayer() {
         events: {
           onReady: () => setReady(true),
           onStateChange: (e) => handlers.current.onStateChange?.(e.data),
+          onAutoplayBlocked: () => handlers.current.onAutoplayBlocked?.(),
           onError: (e) => handlers.current.onError?.(e.data),
         },
       });
@@ -57,6 +58,7 @@ export function useYouTubePlayer() {
 
   const api = useMemo(() => ({
     load: (videoId, start = 0) => playerRef.current?.loadVideoById({ videoId, startSeconds: Math.max(0, start) }),
+    cue: (videoId, start = 0) => playerRef.current?.cueVideoById({ videoId, startSeconds: Math.max(0, start) }),
     play: () => playerRef.current?.playVideo(),
     pause: () => playerRef.current?.pauseVideo(),
     seekTo: (seconds) => playerRef.current?.seekTo(Math.max(0, seconds), true),
