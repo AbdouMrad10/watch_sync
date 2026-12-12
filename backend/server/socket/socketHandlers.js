@@ -1,3 +1,4 @@
+const { randomUUID } = require('crypto');
 const roomManager = require('../rooms/RoomManager');
 const { registerChatHandlers } = require('./chatHandlers');
 const { extractYouTubeId } = require('../utils/youtube');
@@ -12,20 +13,31 @@ module.exports = function registerSocketHandlers(io, socket) {
   });
 
   // Rejoindre un salon (F2) : par code, avec contrôle du pseudo
-  socket.on('join-room', ({ code, username }, callback) => {
+  socket.on('join-room', ({ code, username, resumeToken }, callback) => {
     if (typeof username !== 'string' || !username.trim()) {
       return callback?.({ ok: false, error: 'Pseudo invalide' });
     }
     const room = roomManager.getRoomByCode(code);
     if (!room) return callback?.({ ok: false, error: 'Code invalide' });
 
-    if (roomManager.isPseudoTaken(room.id, username, socket.id)) {
-      return callback?.({ ok: false, error: 'Pseudo déjà pris' });
+    const roomId = room.id;
+    if (roomManager.isPseudoTaken(roomId, username, socket.id)) {
+      const participant = room.participants.find(
+        (p) => p.idSocket !== socket.id && p.pseudo.toLowerCase() === username.trim().toLowerCase()
+      );
+      const previousSocket = io.sockets.sockets.get(participant.idSocket);
+      if (!resumeToken || previousSocket?.data.resumeToken !== resumeToken) {
+        return callback?.({ ok: false, error: 'Pseudo déjà pris' });
+      }
+      previousSocket.leave(roomId);
+      previousSocket.data.roomId = null;
+      previousSocket.data.resumeToken = null;
+      roomManager.removeParticipant(roomId, previousSocket.id, true);
     }
 
-    const roomId = room.id;
     socket.join(roomId);
     socket.data.roomId = roomId;
+    socket.data.resumeToken = randomUUID();
     roomManager.addParticipant(roomId, {
       idSocket: socket.id,
       pseudo: username,
@@ -42,6 +54,7 @@ module.exports = function registerSocketHandlers(io, socket) {
       ok: true,
       roomId,
       videoState,
+      resumeToken: socket.data.resumeToken,
     });
   });
 
@@ -129,6 +142,7 @@ module.exports = function registerSocketHandlers(io, socket) {
     if (!roomId) return;
     socket.leave(roomId);
     socket.data.roomId = null;
+    socket.data.resumeToken = null;
     const room = roomManager.removeParticipant(roomId, socket.id);
     if (room) io.to(roomId).emit('participants-update', room.participants);
   });
@@ -139,7 +153,7 @@ module.exports = function registerSocketHandlers(io, socket) {
     if (!roomId) return;
     socket.leave(roomId);
     socket.data.roomId = null;
-    const room = roomManager.removeParticipant(roomId, socket.id);
+    const room = roomManager.removeParticipant(roomId, socket.id, true);
     if (room) io.to(roomId).emit('participants-update', room.participants);
   });
 

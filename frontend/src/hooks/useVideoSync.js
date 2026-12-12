@@ -12,6 +12,8 @@ const PING_MS = 5000;             // heartbeat de resynchronisation du backend
 
 export function useVideoSync({ player, initialVideo, isHost, onError, resyncSignal }) {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const activationPending = useRef(false);
+  const previousResyncSignal = useRef(resyncSignal);
   const s = useRef({ lastVersion: -1, currentVideoId: null, applyingUntil: 0, expected: null, latest: null, pending: null, rtts: [], latency: 0 });
   const playerRef = useRef(player); playerRef.current = player;
   const isHostRef = useRef(isHost); isHostRef.current = isHost;
@@ -33,14 +35,20 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
     const target = playing ? state.position + elapsed + st.latency / 1000 : state.position;
 
     st.applyingUntil = Date.now() + GUARD_MS; // §7.4 : ignorer les événements provoqués par notre propre code
+    st.expected = { position: target, at: Date.now(), playing };
     if (state.videoId !== st.currentVideoId) {
       st.currentVideoId = state.videoId;
-      p.load(state.videoId, target);
-    } else if (Math.abs(p.getCurrentTime() - target) > SEEK_THRESHOLD) {
-      p.seekTo(target);
+      if (playing) p.load(state.videoId, target);
+      else p.cue(state.videoId, target);
+    } else {
+      if (p.getState() === YT_STATE.CUED && !playing) {
+        p.cue(state.videoId, target);
+      } else {
+        if (Math.abs(p.getCurrentTime() - target) > SEEK_THRESHOLD) p.seekTo(target);
+        if (playing) p.play();
+        else p.pause();
+      }
     }
-    if (playing) p.play(); else p.pause();
-    st.expected = { position: target, at: Date.now(), playing };
 
     // §7.6 : si le navigateur bloque la lecture automatique, on demande un clic.
     if (playing) {
@@ -86,6 +94,16 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
     playerRef.current.setHandlers({
       onStateChange: (code) => {
         const st = s.current; const p = playerRef.current;
+        if (code === YT_STATE.PLAYING) {
+          setAutoplayBlocked(false);
+          if (activationPending.current) {
+            activationPending.current = false;
+            if (st.expected?.playing) {
+              st.expected = { position: p.getCurrentTime(), at: Date.now(), playing: true };
+            }
+          }
+        }
+        if (code === YT_STATE.CUED && st.expected && !st.expected.playing) st.applyingUntil = 0;
         if (Date.now() < st.applyingUntil || !st.expected) return;
         const position = p.getCurrentTime();
         if (code === YT_STATE.PLAYING && !st.expected.playing) {
@@ -98,6 +116,9 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
           // À CLARIFIER avec B : qui signale la fin d'une vidéo ? Ici, seul l'hôte envoie playlist:next.
           emitAck('playlist:next').catch(() => {});
         }
+      },
+      onAutoplayBlocked: () => {
+        if (s.current.expected?.playing) setAutoplayBlocked(true);
       },
       onError: () => {
         // Vidéo non lisible (non intégrable, supprimée…) : on prévient le serveur (§7.6).
@@ -112,8 +133,10 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
     const id = setInterval(() => {
       const st = s.current; const p = playerRef.current;
       if (!p.ready || !st.expected || Date.now() < st.applyingUntil) return;
-      if (p.getState() === YT_STATE.BUFFERING) return;
+      const code = p.getState();
+      if (code !== YT_STATE.PLAYING && code !== YT_STATE.PAUSED) return;
       const e = st.expected;
+      if ((code === YT_STATE.PLAYING) !== e.playing) return;
       const expectedPos = e.playing ? e.position + (Date.now() - e.at) / 1000 : e.position;
       const actual = p.getCurrentTime();
       if (Math.abs(actual - expectedPos) > LOCAL_SEEK_THRESHOLD) {
@@ -126,22 +149,34 @@ export function useVideoSync({ player, initialVideo, isHost, onError, resyncSign
 
   // Estimation de la latence : moitié du plus petit aller-retour parmi les 5 derniers (§7.3).
   useEffect(() => {
-    const ping = () => emitAck('sync:ping', {
-      clientTime: playerRef.current.getCurrentTime(),
-      clientIsPlaying: playerRef.current.getState() === YT_STATE.PLAYING,
-    }).catch(() => {});
+    const ping = () => {
+      const p = playerRef.current;
+      const code = p.getState();
+      if (!socket.connected || !p.ready || !s.current.expected ||
+          (code !== YT_STATE.PLAYING && code !== YT_STATE.PAUSED) ||
+          (s.current.expected.playing && code === YT_STATE.PAUSED)) return;
+      emitAck('sync:ping', {
+        clientTime: p.getCurrentTime(),
+        clientIsPlaying: code === YT_STATE.PLAYING,
+      }).catch(() => {});
+    };
     if (socket.connected) ping();
     const id = setInterval(ping, PING_MS);
     return () => clearInterval(id);
   }, []);
 
   // Après une reconnexion (la salle a été rejointe de nouveau), on redemande l'état.
-  useEffect(() => { if (resyncSignal > 0) resync(); }, [resyncSignal, resync]);
+  useEffect(() => {
+    if (resyncSignal === previousResyncSignal.current) return;
+    previousResyncSignal.current = resyncSignal;
+    resync();
+  }, [resyncSignal, resync]);
 
   const activate = useCallback(() => {
+    activationPending.current = true;
     setAutoplayBlocked(false);
-    if (s.current.latest) applyState(s.current.latest, { force: true });
-  }, [applyState]);
+    playerRef.current.play();
+  }, []);
 
   return { autoplayBlocked, activate, resync };
 }

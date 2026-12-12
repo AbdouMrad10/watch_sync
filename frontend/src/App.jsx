@@ -9,7 +9,13 @@ export default function App() {
   const rm = useRoom();
   return (
     <>
-      {rm.room ? <RoomPage rm={rm} connected={connected} /> : <HomePage rm={rm} connected={connected} />}
+      {rm.restoring ? (
+        <main className="p-8 text-center" role="status">Reconnexion au salon…</main>
+      ) : rm.room ? (
+        <RoomPage rm={rm} connected={connected} />
+      ) : (
+        <HomePage rm={rm} connected={connected} />
+      )}
       <ErrorToast toasts={rm.toasts} onDismiss={rm.dismissToast} />
     </>
   );
